@@ -27,6 +27,7 @@
 @implementation OwlPointer
 
 static NSMutableArray *pointers;
+static unsigned long cursor_stamp;
 
 + (void) initialize {
     if (pointers == nil) {
@@ -109,9 +110,30 @@ static void cursor_surface_destroy_notify(struct wl_listener *listener, void *da
     [cursorImage release];
 }
 
+// A client may hold several wl_pointers (e.g. a toolkit and
+// libdecor on one connection); every one of them gets every event.
+- (NSArray *) clientPointers {
+    struct wl_client *client = wl_resource_get_client(_resource);
+    NSMutableArray *result = [NSMutableArray arrayWithCapacity: 1];
+    for (OwlPointer *pointer in pointers) {
+        if (wl_resource_get_client(pointer->_resource) == client) {
+            [result addObject: pointer];
+        }
+    }
+    return result;
+}
+
 - (void) applyCursor {
-    if (_cursor != nil) {
-        [_cursor set];
+    // The cursor is per-seat: whichever of the client's pointers set
+    // it last wins.
+    OwlPointer *owner = self;
+    for (OwlPointer *pointer in [self clientPointers]) {
+        if (pointer->_cursorStamp > owner->_cursorStamp) {
+            owner = pointer;
+        }
+    }
+    if (owner->_cursor != nil) {
+        [owner->_cursor set];
     } else {
         [[NSCursor arrowCursor] set];
     }
@@ -130,6 +152,7 @@ static void cursor_surface_destroy_notify(struct wl_listener *listener, void *da
 
     [_cursor release];
     _cursor = [cursor retain];
+    _cursorStamp = ++cursor_stamp;
 
     [self applyCursor];
 }
@@ -153,6 +176,7 @@ static void pointer_set_cursor(
     self->_cursorSurface = surface_resource;
     self->_hotspotX = hotspot_x;
     self->_hotspotY = hotspot_y;
+    self->_cursorStamp = ++cursor_stamp;
 
     if (surface_resource == NULL) {
         /* Client wants to hide cursor */
@@ -239,27 +263,33 @@ static void pointer_destroy(struct wl_resource *resource) {
         // alive); there is nothing to reference in the event.
         return;
     }
-    wl_pointer_send_enter(
-        _resource,
-        [[OwlServer sharedServer] nextSerial],
-        [surface resource],
-        wl_fixed_from_double(point.x),
-        wl_fixed_from_double(point.y)
-    );
-    [self sendFrame];
+    uint32_t serial = [[OwlServer sharedServer] nextSerial];
+    for (OwlPointer *pointer in [self clientPointers]) {
+        wl_pointer_send_enter(
+            pointer->_resource,
+            serial,
+            [surface resource],
+            wl_fixed_from_double(point.x),
+            wl_fixed_from_double(point.y)
+        );
+        [pointer sendFrame];
+    }
 
     /* Apply current cursor when entering a surface */
     [self applyCursor];
 }
 
 - (void) sendMotionAtPoint: (NSPoint) point {
-    wl_pointer_send_motion(
-        _resource,
-        [OwlServer timestamp],
-        wl_fixed_from_double(point.x),
-        wl_fixed_from_double(point.y)
-    );
-    [self sendFrame];
+    uint32_t time = [OwlServer timestamp];
+    for (OwlPointer *pointer in [self clientPointers]) {
+        wl_pointer_send_motion(
+            pointer->_resource,
+            time,
+            wl_fixed_from_double(point.x),
+            wl_fixed_from_double(point.y)
+        );
+        [pointer sendFrame];
+    }
 }
 
 // Like -sendMotionAtPoint:, but with the Cocoa event's relative
@@ -289,7 +319,9 @@ static void pointer_destroy(struct wl_resource *resource) {
         sendRelativeMotionForClient: wl_resource_get_client(_resource)
                              deltaX: deltaX
                              deltaY: deltaY];
-    [self sendFrame];
+    for (OwlPointer *pointer in [self clientPointers]) {
+        [pointer sendFrame];
+    }
 }
 
 - (void) sendLeaveSurface: (OwlSurface *) surface {
@@ -297,15 +329,17 @@ static void pointer_destroy(struct wl_resource *resource) {
         // See -sendEnterSurface:atPoint:.
         return;
     }
-    wl_pointer_send_leave(
-        _resource,
-        [[OwlServer sharedServer] nextSerial],
-        [surface resource]
-    );
-    [self sendFrame];
+    uint32_t serial = [[OwlServer sharedServer] nextSerial];
+    for (OwlPointer *pointer in [self clientPointers]) {
+        wl_pointer_send_leave(pointer->_resource, serial, [surface resource]);
+        [pointer sendFrame];
+    }
 }
 
-- (void) sendAxis: (enum wl_pointer_axis) axis value: (CGFloat) value {
+- (void) sendAxis: (enum wl_pointer_axis) axis
+            value: (CGFloat) value
+             time: (uint32_t) time
+{
     // The axis value is expressed in surface-local coordinate
     // units; Cocoa gives us wheel deltas in lines. Scale by
     // roughly a line height so that scrolling feels right, and
@@ -318,7 +352,7 @@ static void pointer_destroy(struct wl_resource *resource) {
     }
     wl_pointer_send_axis(
         _resource,
-        [OwlServer timestamp],
+        time,
         axis,
         wl_fixed_from_double(value * 10.0)
     );
@@ -329,15 +363,20 @@ static void pointer_destroy(struct wl_resource *resource) {
         return;
     }
 
-    if (deltaX != 0.0) {
-        [self sendAxis: WL_POINTER_AXIS_HORIZONTAL_SCROLL value: deltaX];
+    uint32_t time = [OwlServer timestamp];
+    for (OwlPointer *pointer in [self clientPointers]) {
+        if (deltaX != 0.0) {
+            [pointer sendAxis: WL_POINTER_AXIS_HORIZONTAL_SCROLL
+                        value: deltaX
+                         time: time];
+        }
+        if (deltaY != 0.0) {
+            [pointer sendAxis: WL_POINTER_AXIS_VERTICAL_SCROLL
+                        value: -deltaY
+                         time: time];
+        }
+        [pointer sendFrame];
     }
-
-    if (deltaY != 0.0) {
-        [self sendAxis: WL_POINTER_AXIS_VERTICAL_SCROLL value: -deltaY];
-    }
-
-    [self sendFrame];
 }
 
 - (void) sendButton: (uint32_t) button isPressed: (BOOL) isPressed {
@@ -345,14 +384,12 @@ static void pointer_destroy(struct wl_resource *resource) {
         ? WL_POINTER_BUTTON_STATE_PRESSED
         : WL_POINTER_BUTTON_STATE_RELEASED;
 
-    wl_pointer_send_button(
-        _resource,
-        [[OwlServer sharedServer] nextSerial],
-        [OwlServer timestamp],
-        button,
-        state
-    );
-    [self sendFrame];
+    uint32_t serial = [[OwlServer sharedServer] nextSerial];
+    uint32_t time = [OwlServer timestamp];
+    for (OwlPointer *pointer in [self clientPointers]) {
+        wl_pointer_send_button(pointer->_resource, serial, time, button, state);
+        [pointer sendFrame];
+    }
 }
 
 @end

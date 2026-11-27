@@ -35,6 +35,7 @@
     int32_t _hotspotX;
     int32_t _hotspotY;
     NSCursor *_cursor;
+    unsigned long _cursorStamp;
 }
 
 - (id) initWithResource: (struct wl_resource *) resource;

@@ -110,6 +110,19 @@ static const struct wl_keyboard_interface keyboard_impl = {
     .release = keyboard_release_handler
 };
 
+// A client may hold several wl_keyboards; every one of them gets
+// every event.
+- (NSArray *) clientKeyboards {
+    struct wl_client *client = wl_resource_get_client(_resource);
+    NSMutableArray *result = [NSMutableArray arrayWithCapacity: 1];
+    for (OwlKeyboard *keyboard in keyboards) {
+        if (wl_resource_get_client(keyboard->_resource) == client) {
+            [result addObject: keyboard];
+        }
+    }
+    return result;
+}
+
 - (void) sendKeymap {
     NSString *path = [[NSBundle mainBundle] pathForResource: @"keymap"
                                                      ofType: @"xkb"];
@@ -334,11 +347,19 @@ static uint32_t MacosToXkbKeycode(unsigned short macCode) {
 
 #endif /* OWL_PLATFORM_APPLE */
 
-- (void) sendKey: (unsigned short) keyCode isPressed: (BOOL) isPressed {
+- (void) sendKeyRaw: (uint32_t) xkbKeyCode isPressed: (BOOL) isPressed {
     enum wl_keyboard_key_state state = isPressed
         ? WL_KEYBOARD_KEY_STATE_PRESSED
         : WL_KEYBOARD_KEY_STATE_RELEASED;
 
+    uint32_t serial = [[OwlServer sharedServer] nextSerial];
+    uint32_t time = [OwlServer timestamp];
+    for (OwlKeyboard *keyboard in [self clientKeyboards]) {
+        wl_keyboard_send_key(keyboard->_resource, serial, time, xkbKeyCode, state);
+    }
+}
+
+- (void) sendKey: (unsigned short) keyCode isPressed: (BOOL) isPressed {
     uint32_t xkbKeyCode = [self xkbKeyCodeForCocoaKeyCode: keyCode];
     if (xkbKeyCode == 0) {
         // We don't know how to translate this key; it's better
@@ -358,27 +379,7 @@ static uint32_t MacosToXkbKeycode(unsigned short macCode) {
         [pressed_keys removeIndex: xkbKeyCode];
     }
 
-    wl_keyboard_send_key(
-        _resource,
-        [[OwlServer sharedServer] nextSerial],
-        [OwlServer timestamp],
-        xkbKeyCode,
-        state
-    );
-}
-
-- (void) sendKeyRaw: (uint32_t) xkbKeyCode isPressed: (BOOL) isPressed {
-    enum wl_keyboard_key_state state = isPressed
-        ? WL_KEYBOARD_KEY_STATE_PRESSED
-        : WL_KEYBOARD_KEY_STATE_RELEASED;
-
-    wl_keyboard_send_key(
-        _resource,
-        [[OwlServer sharedServer] nextSerial],
-        [OwlServer timestamp],
-        xkbKeyCode,
-        state
-    );
+    [self sendKeyRaw: xkbKeyCode isPressed: isPressed];
 }
 
 - (void) releaseAllKeys {
@@ -390,21 +391,23 @@ static uint32_t MacosToXkbKeycode(unsigned short macCode) {
     [pressed_keys removeAllIndexes];
 }
 
-- (void) sendModifiers: (uint32_t) modifiers {
+- (void) sendModifiersDepressed: (uint32_t) depressed
+                         locked: (uint32_t) locked
+{
     uint32_t serial = [[OwlServer sharedServer] nextSerial];
-    wl_keyboard_send_modifiers(_resource, serial, modifiers, 0, 0, 0);
+    for (OwlKeyboard *keyboard in [self clientKeyboards]) {
+        wl_keyboard_send_modifiers(keyboard->_resource, serial,
+                                   depressed, 0, locked, 0);
+    }
+}
+
+- (void) sendModifiers: (uint32_t) modifiers {
+    [self sendModifiersDepressed: modifiers locked: 0];
 }
 
 - (void) sendCurrentModifiers {
-    uint32_t serial = [[OwlServer sharedServer] nextSerial];
-    wl_keyboard_send_modifiers(
-        _resource,
-        serial,
-        current_mods_depressed,
-        0,
-        current_mods_locked,
-        0
-    );
+    [self sendModifiersDepressed: current_mods_depressed
+                          locked: current_mods_locked];
 }
 
 - (void) reconcileModifierFlags: (NSUInteger) flags
@@ -523,7 +526,10 @@ static uint32_t MacosToXkbKeycode(unsigned short macCode) {
     uint32_t serial = [[OwlServer sharedServer] nextSerial];
     struct wl_array keys;
     wl_array_init(&keys);
-    wl_keyboard_send_enter(_resource, serial, [surface resource], &keys);
+    for (OwlKeyboard *keyboard in [self clientKeyboards]) {
+        wl_keyboard_send_enter(keyboard->_resource, serial,
+                               [surface resource], &keys);
+    }
     wl_array_release(&keys);
 
     // The protocol requires a modifiers event to follow enter. The
@@ -538,14 +544,7 @@ static uint32_t MacosToXkbKeycode(unsigned short macCode) {
              shortcutsInhibitedForSurfaceResource: [surface resource]]) {
         depressed &= ~OWL_MOD_MOD4;
     }
-    wl_keyboard_send_modifiers(
-        _resource,
-        [[OwlServer sharedServer] nextSerial],
-        depressed,
-        0,
-        current_mods_locked,
-        0
-    );
+    [self sendModifiersDepressed: depressed locked: current_mods_locked];
 
     // Text inputs follow the keyboard focus.
     [OwlZwpTextInputManagerV3 keyboardEnteredSurface: surface];
@@ -557,7 +556,9 @@ static uint32_t MacosToXkbKeycode(unsigned short macCode) {
         return;
     }
     uint32_t serial = [[OwlServer sharedServer] nextSerial];
-    wl_keyboard_send_leave(_resource, serial, [surface resource]);
+    for (OwlKeyboard *keyboard in [self clientKeyboards]) {
+        wl_keyboard_send_leave(keyboard->_resource, serial, [surface resource]);
+    }
 
     [OwlZwpTextInputManagerV3 keyboardLeftSurface: surface];
 }
