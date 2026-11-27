@@ -169,6 +169,13 @@ int main(void) {
     if (!gamma_applied) {
         return 1;
     }
+    // set_gamma was queued from inside the gamma_size handler, after
+    // the roundtrip's sync went out: flush it and catch any error.
+    if (wl_display_roundtrip(display) < 0) {
+        fprintf(stderr, "set_gamma rejected: protocol error %d\n",
+                wl_display_get_error(display));
+        return 1;
+    }
 
     printf("gamma applied, sleeping 5s before disconnect...\n");
     sleep(5);
