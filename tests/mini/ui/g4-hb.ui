@@ -1,0 +1,4 @@
+<?xml version="1.0"?><interface>
+<object class="GtkWindow" id="w"><property name="default-width">300</property><property name="default-height">200</property>
+<property name="titlebar"><object class="GtkHeaderBar"/></property>
+<property name="child"><object class="GtkLabel"><property name="label">GTK4 headerbar</property></object></property></object></interface>

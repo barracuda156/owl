@@ -1,0 +1,31 @@
+#!/bin/sh
+# t-deco: which clients get owl's native title bar. For each case,
+# compares the window height with the client's own window geometry
+# (or buffer size): 22 px taller means a native title bar.
+. "$(dirname "$0")/env.sh"
+ui=$HARNESS/ui
+C=$HOME/owl-dev/cbuild
+rc=0
+check() {  # NAME EXPECT(bar|nobar) CMD...
+    name=$1 expect=$2; shift 2
+    log=$RUN/deco-$name.log
+    ( (trap "" HUP; exec "$HARNESS/asuser" env WAYLAND_DEBUG=1 GDK_BACKEND=wayland GSK_RENDERER=cairo "$@") >"$log" 2>&1 </dev/null & )
+    win=$("$HARNESS/q" waitwin Owl 120 | tail -1)
+    sleep 2
+    win=$("$HARNESS/q" windows Owl | tail -1)
+    sudo -n killall "$(basename "$1")" 2>/dev/null
+    "$HARNESS/q" waitgone Owl 20 >/dev/null 2>&1
+    h=$(echo "$win" | sed 's/.*"h": \([0-9]*\).*/\1/')
+    g=$(grep 'set_window_geometry' "$log" | tail -1 | sed 's/.*set_window_geometry([0-9-]*, [0-9-]*, [0-9]*, \([0-9]*\)).*/\1/')
+    [ -n "$g" ] || g=$(grep 'create_buffer' "$log" | tail -1 | sed 's/.*create_buffer([^,]*, [0-9]*, [0-9]*, \([0-9]*\),.*/\1/')
+    if [ "$h" = "$((g + 22))" ]; then got=bar; elif [ "$h" = "$g" ]; then got=nobar; else got="? (window $h, geometry $g)"; fi
+    [ "$got" = "$expect" ] && v=ok || { v=FAIL; rc=1; }
+    printf '%-10s %-6s expected %-6s %s\n' "$name" "$got" "$expect" "$v"
+}
+check g3-hb    nobar gtk-builder-tool preview --id w "$ui/g3-hb.ui"
+check g3-plain bar   gtk-builder-tool preview --id w "$ui/g3-plain.ui"
+check g4-hb    nobar gtk4-builder-tool preview --id w "$ui/g4-hb.ui"
+check g4-plain bar   gtk4-builder-tool preview --id w "$ui/g4-plain.ui"
+check foot     bar   foot
+check seat     bar   "$C/seat-probe" 30
+exit $rc

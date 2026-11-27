@@ -1,0 +1,15 @@
+#!/bin/sh
+# trace-deco NAME CMD...: run a client under WAYLAND_DEBUG until its
+# window shows, then print what it said about decorations and geometry.
+. "$(dirname "$0")/env.sh"
+name=$1; shift
+log=$RUN/deco-$name.log
+(trap '' HUP; exec "$HARNESS/asuser" env WAYLAND_DEBUG=1 GDK_BACKEND=wayland GSK_RENDERER=cairo "$@") >"$log" 2>&1 </dev/null &
+pid=$!
+"$HARNESS/q" waitwin Owl 120 >/dev/null || { echo "$name: no window"; tail -5 "$log"; }
+sleep 3
+"$HARNESS/q" windows Owl | sed "s/^/$name window: /"
+sudo -n pkill -f "$1" 2>/dev/null || sudo -n killall "$(basename "$1")" 2>/dev/null
+sleep 1
+grep -E '(decoration|kwin_server).*(create|request_mode|set_mode|unset_mode|get_toplevel_decoration|configure|mode\()|set_window_geometry|create_buffer' "$log" |
+    grep -v 'global(' | sed -E 's/^\[[0-9:.]+\] \{[^}]*\} *//' | awk '!seen[$0]++' | head -12 | sed "s/^/$name: /"

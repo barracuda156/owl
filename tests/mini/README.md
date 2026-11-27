@@ -18,6 +18,8 @@ Test Mac (`~/owl-dev/tests/mini/…`):
 | `inses CMD` | run CMD inside the Aqua session (WindowServer access) |
 | `q …` | `qc`: list/wait for windows, capture, synthesize mouse/keys, gamma readback |
 | `t-seat` | seat-probe scenario: enter/leave pairing, multiple wl_pointer/wl_keyboard |
+| `t-deco` | which windows get owl's native title bar (GTK 3/4 header bar and plain, foot, a minimal client) |
+| `trace-deco NAME CMD…` | run a client under WAYLAND_DEBUG and print its decoration and window-geometry requests |
 
 Notes:
 
