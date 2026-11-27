@@ -1,0 +1,22 @@
+#!/bin/sh
+# build-clients: build the test clients in tests/clients into ~/owl-dev/cbuild.
+. "$(dirname "$0")/env.sh"
+src=$HOME/owl-dev/src
+out=$HOME/owl-dev/cbuild
+P=$src/Sources/Protocol
+export CPATH=$PREFIX/include LIBRARY_PATH=$PREFIX/lib
+mkdir -p "$out" && cd "$out" || exit 1
+for x in xdg-shell; do
+    [ -f $x-client-protocol.h ] && [ $x-client-protocol.h -nt $P/$x.xml ] && continue
+    wayland-scanner client-header $P/$x.xml $x-client-protocol.h &&
+    wayland-scanner private-code $P/$x.xml $x-protocol.c || exit 1
+done
+rc=0
+for c in "$src"/tests/clients/*.c; do
+    n=$(basename "$c" .c)
+    [ -x "$n" ] && [ "$n" -nt "$c" ] && continue
+    cc -std=gnu99 -O1 -g -Wall -I. -o "$n" "$c" xdg-shell-protocol.c -lwayland-client || rc=1
+done
+[ -x "$out/qc" ] && [ "$out/qc" -nt "$src/tests/mini/qc.m" ] ||
+    cc -std=gnu99 -O2 -o "$out/qc" "$src/tests/mini/qc.m" -framework AppKit -framework ApplicationServices || rc=1
+exit $rc

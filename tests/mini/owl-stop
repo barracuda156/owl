@@ -1,0 +1,10 @@
+#!/bin/sh
+# owl-stop: stop the harness owl (only the one started from $OWL_APP).
+. "$(dirname "$0")/env.sh"
+pids=$(ps -axo pid=,command= | awk -v a="$OWL_APP" '$2 == a { print $1 }')
+[ -n "$pids" ] || exit 0
+sudo -n kill $pids
+i=0
+while [ $i -lt 20 ] && ps -p $pids >/dev/null 2>&1; do sleep 0.25; i=$((i + 1)); done
+ps -p $pids >/dev/null 2>&1 && sudo -n kill -9 $pids
+exit 0

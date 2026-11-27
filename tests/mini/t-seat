@@ -1,0 +1,26 @@
+#!/bin/sh
+# t-seat: seat-probe under scripted pointer/keyboard input.
+. "$(dirname "$0")/env.sh"
+C=$HOME/owl-dev/cbuild
+log=$RUN/t-seat.log
+"$HARNESS/q" move 5 600
+(trap '' HUP; exec "$HARNESS/asuser" "$C/seat-probe" 14) >"$log" 2>&1 </dev/null &
+win=$("$HARNESS/q" waitwin Owl 20 | grep '"title": "seat-probe"' | head -1)
+[ -n "$win" ] || { echo "t-seat: no seat-probe window"; cat "$log"; exit 1; }
+x=$(echo "$win" | sed 's/.*"x": \([0-9-]*\).*/\1/'); y=$(echo "$win" | sed 's/.*"y": \([0-9-]*\).*/\1/')
+w=$(echo "$win" | sed 's/.*"w": \([0-9]*\).*/\1/'); h=$(echo "$win" | sed 's/.*"h": \([0-9]*\).*/\1/')
+cx=$((x + w / 2)); cy=$((y + 22 + (h - 22) / 2))
+Q="$HARNESS/q"
+sleep 1
+$Q move $((x - 40)) $cy; sleep 0.3
+$Q move $cx $cy; sleep 0.3
+$Q move $((cx + 10)) $((cy + 5)); sleep 0.3
+$Q click $cx $cy; sleep 0.5
+$Q type "ab"; sleep 0.3
+$Q move $((x + w + 40)) $cy; sleep 0.5
+$Q move $cx $cy; sleep 0.3
+$Q scroll 2; sleep 0.3
+$Q move $((x - 40)) $cy; sleep 0.3
+i=0; while [ $i -lt 40 ] && ! grep -q '^RESULT' "$log"; do sleep 0.5; i=$((i + 1)); done
+grep -v '^ptr[01] \(enter\|leave\)\|^kbd\|^READY' "$log"
+grep -q '^RESULT ok' "$log"

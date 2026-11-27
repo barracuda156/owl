@@ -1,0 +1,7 @@
+#!/bin/sh
+# asuser CMD...: run a Wayland client as the console user (no Aqua
+# session needed), pointed at owl's socket.
+. "$(dirname "$0")/env.sh"
+exec sudo -n -H -u "$(console_user)" env \
+    PATH="$PATH" XDG_RUNTIME_DIR="$OWL_RT" WAYLAND_DISPLAY=wayland-0 \
+    LANG=en_US.UTF-8 "$@"

@@ -1,0 +1,22 @@
+#!/bin/sh
+# owl-build [reconfigure]: incremental native build into ~/owl-dev/build.
+. "$(dirname "$0")/env.sh"
+src=$HOME/owl-dev/src
+b=$HOME/owl-dev/build
+export CPATH=$PREFIX/include LIBRARY_PATH=$PREFIX/lib
+mkdir -p "$b" && cd "$b" || exit 1
+if [ "$1" = reconfigure ] || [ ! -f Makefile ]; then
+    CFLAGS="-std=c99 -arch ppc -O2 -g" LDFLAGS="-arch ppc" "$src/configure" >configure.log 2>&1 || exit 1
+fi
+# ibtool is Intel-only here; reuse the installed port's nibs.
+mkdir -p Owl.app/Contents/Resources/English.lproj
+for n in MainMenu OwlPreferences; do
+    [ -e Owl.app/Contents/Resources/English.lproj/$n.nib ] ||
+        cp -R /Applications/MacPorts/Owl.app/Contents/Resources/English.lproj/$n.nib \
+            Owl.app/Contents/Resources/English.lproj/
+done
+make -j1 >make.log 2>&1
+rc=$?
+grep -E "error|warning" make.log | grep -v "incomplete implementation\|method definition for\|IOSurface.*UseCount\|CGSetLocalEventsSuppressionInterval\|isKindOfClass.*protocol"
+[ $rc -eq 0 ] && echo "build ok" || { tail -20 make.log; echo "build FAILED"; }
+exit $rc

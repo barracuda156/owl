@@ -1,0 +1,22 @@
+#!/bin/sh
+# owl-start [ENV=VAL...]: (re)start owl in the console session.
+# Log: $RUN/owl.log. Waits for the wayland-0 socket.
+. "$(dirname "$0")/env.sh"
+"$HARNESS/owl-stop" >/dev/null 2>&1
+u=$(console_user)
+mkdir -p "$RUN" && chmod 1777 "$RUN"
+sudo -n rm -rf "$OWL_RT"
+sudo -n mkdir -m 700 "$OWL_RT" && sudo -n chown "$u" "$OWL_RT"
+: > "$RUN/owl.log"; chmod 666 "$RUN/owl.log"
+(trap '' HUP; exec "$HARNESS/inses" env XDG_RUNTIME_DIR="$OWL_RT" "$@" "$OWL_APP") \
+    >>"$RUN/owl.log" 2>&1 </dev/null &
+i=0
+while [ $i -lt 60 ]; do
+    sudo -n test -S "$OWL_RT/wayland-0" && break
+    sleep 0.5; i=$((i + 1))
+done
+if sudo -n test -S "$OWL_RT/wayland-0"; then
+    echo "owl up, pid $(ps -axo pid=,command= | awk -v a="$OWL_APP" '$2 == a { print $1; exit }')"
+else
+    echo "owl-start: no socket after 30s" >&2; tail -20 "$RUN/owl.log" >&2; exit 1
+fi

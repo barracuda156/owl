@@ -1,0 +1,5 @@
+#!/bin/sh
+# q ARGS...: run the native Quartz helper (qc, see qc.m) in the Aqua session.
+. "$(dirname "$0")/env.sh"
+[ -x "$HOME/owl-dev/cbuild/qc" ] || "$HARNESS/build-clients" >/dev/null || exit 1
+exec "$HARNESS/inses" "$HOME/owl-dev/cbuild/qc" "$@"

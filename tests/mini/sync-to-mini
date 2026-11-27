@@ -1,0 +1,11 @@
+#!/bin/sh
+# Run on the dev box: mirror the working tree (tracked + untracked,
+# committed or not) and this harness to the test Mac.
+set -e
+host=${1:-mini}
+root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+cd "$root"
+ssh "$host" 'mkdir -p owl-dev/src'
+git ls-files -co --exclude-standard -z |
+    rsync -a --from0 --files-from=- --rsync-path=/usr/bin/rsync ./ "$host:owl-dev/src/"
+ssh "$host" 'mkdir -p owl-dev/tests && rm -rf owl-dev/tests/mini && cp -R owl-dev/src/tests/mini owl-dev/tests/mini && chmod +x owl-dev/tests/mini/* && chmod -x owl-dev/tests/mini/env.sh owl-dev/tests/mini/*.m owl-dev/tests/mini/*.md 2>/dev/null; true'

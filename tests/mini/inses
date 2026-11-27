@@ -1,0 +1,7 @@
+#!/bin/sh
+# inses CMD...: run CMD as the console user inside the Aqua session,
+# where it can reach the WindowServer.
+. "$(dirname "$0")/env.sh"
+lw=$(loginwindow_pid)
+[ -n "$lw" ] || { echo "inses: no loginwindow" >&2; exit 1; }
+exec sudo -n launchctl bsexec "$lw" sudo -n -H -u "$(console_user)" "$@"
