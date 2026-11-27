@@ -106,7 +106,17 @@
         // hasn't actually changed.
         return;
     }
-    [_window setContentSize: _size];
+    if (_window == nil) {
+        return;
+    }
+    // -setContentSize: keeps the bottom-left corner in place; a
+    // Wayland window that changes size keeps its top-left one.
+    NSRect frame = [_window frame];
+    NSRect newFrame = [_window frameRectForContentRect:
+        NSMakeRect(0, 0, size.width, size.height)];
+    newFrame.origin.x = frame.origin.x;
+    newFrame.origin.y = NSMaxY(frame) - newFrame.size.height;
+    [_window setFrame: newFrame display: YES];
 }
 
 - (void) setContentMinSize: (NSSize) size {
