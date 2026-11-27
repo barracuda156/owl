@@ -69,6 +69,18 @@ static BOOL resolveCGSBlurBackend(void) {
     return CGSConnectionFunc != NULL && CGSSetBlurFunc != NULL;
 }
 
+// The WindowServer only blurs when it composites on the GPU (Quartz
+// Extreme); without it the CGS call succeeds and changes nothing.
+static BOOL windowServerCanBlur(void) {
+    if (!resolveCGSBlurBackend()) {
+        return NO;
+    }
+    typedef boolean_t (*OwlUsesGLFunc)(CGDirectDisplayID);
+    OwlUsesGLFunc usesGL = (OwlUsesGLFunc)
+        dlsym(RTLD_DEFAULT, "CGDisplayUsesOpenGLAcceleration");
+    return usesGL == NULL || usesGL(CGMainDisplayID());
+}
+
 // The protocol carries no radius of its own; this is owl's own
 // policy choice of how strong a blur to apply when a surface asks
 // for one at all.
@@ -289,14 +301,12 @@ background_effect_manager_impl = {
         background_effect_manager_destroy
     );
 
-    // Sent once, right when the global is bound, per spec. Owl's
-    // backend availability is a fixed fact of the running process
-    // (either the private symbols resolved at first use or they
-    // didn't), so unlike some other capability-style events there
+    // Sent once, right when the global is bound, per spec. Whether
+    // the WindowServer can blur is fixed for the session, so there
     // is nothing to re-send later.
     uint32_t capabilities = 0;
 #ifdef OWL_PLATFORM_APPLE
-    if (resolveCGSBlurBackend()) {
+    if (windowServerCanBlur()) {
         capabilities = EXT_BACKGROUND_EFFECT_MANAGER_V1_CAPABILITY_BLUR;
     }
 #endif
@@ -338,7 +348,7 @@ static void background_effect_manager_bind(
         // this once there is one.
         return;
     }
-    if (!resolveCGSBlurBackend()) {
+    if (!windowServerCanBlur()) {
         return;
     }
     OwlCGSConnectionID cid = CGSConnectionFunc();
