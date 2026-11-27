@@ -23,6 +23,8 @@
 #import "OwlKeyboard.h"
 #import "OwlWlDataDevice.h"
 #import "OwlZwpPrimarySelectionDeviceV1.h"
+#import "OwlZxdgDecorationManagerV1.h"
+#import "OwlOrgKdeKwinServerDecorationManager.h"
 #import "xdg-shell.h"
 #import <wayland-server.h>
 
@@ -370,6 +372,10 @@ static const struct xdg_toplevel_interface xdg_toplevel_impl = {
     return _window;
 }
 
+- (OwlSurface *) surface {
+    return _surface;
+}
+
 - (OwlKeyboard *) keyboard {
     struct wl_client *client = wl_resource_get_client(_resource);
     return [OwlKeyboard keyboardForClient: client];
@@ -448,7 +454,34 @@ static const struct xdg_toplevel_interface xdg_toplevel_impl = {
     }
 }
 
+// An explicit request through either decoration protocol wins.
+// Otherwise a client that has a decoration manager but did not ask
+// for server-side decorations here (GTK 4 header bars), or whose
+// window geometry leaves margins for its own shadows, draws its own
+// title bar. Anything else draws none and gets ours.
+- (BOOL) wantsServerSideDecoration {
+    switch ([_surface decorationMode]) {
+    case OwlDecorationModeServer:
+        return YES;
+    case OwlDecorationModeClient:
+        return NO;
+    default:
+        break;
+    }
+    struct wl_client *client = wl_resource_get_client(_resource);
+    if ([OwlZxdgDecorationManagerV1 clientHasManager: client]
+        || [OwlOrgKdeKwinServerDecorationManager clientHasManager: client]) {
+        return NO;
+    }
+    return NSEqualRects([_surface windowGeometry], [_surface bounds]);
+}
+
 - (void) map {
+    if (!_decorationDecided) {
+        _decorationDecided = YES;
+        _serverSideDecoration = [self wantsServerSideDecoration];
+        [_window setDisplaySSD: _serverSideDecoration];
+    }
     [self update];
     [_window map];
     [self attachToParent];
@@ -503,6 +536,16 @@ static const struct xdg_toplevel_interface xdg_toplevel_impl = {
 }
 
 - (void) update {
+    if (_decorationDecided
+        && [_surface decorationMode] != OwlDecorationModeUnspecified) {
+        BOOL serverSide =
+            [_surface decorationMode] == OwlDecorationModeServer;
+        if (serverSide != _serverSideDecoration) {
+            _serverSideDecoration = serverSide;
+            [_window setDisplaySSD: serverSide];
+        }
+    }
+
     // Size the window to the client's window geometry, not the
     // full buffer: CSD clients (GTK) draw drop shadows around the
     // actual window content and tell us via set_window_geometry
@@ -541,7 +584,10 @@ static const struct xdg_toplevel_interface xdg_toplevel_impl = {
 - (void) windowDidResize: (NSNotification *) notification {
     if (_destroying) return;
     NSWindow *w = [notification object];
-    _maximized = NO; // [w isZoomed];
+    // Title-barred windows keep reporting not-maximized as before;
+    // a borderless one tracks zoom itself, and its client (whose
+    // maximize button toggles on this state) needs to know.
+    _maximized = ![_window displaySSD] && [w isZoomed];
     NSRect frame = [w frame];
     // The content area shows exactly the window geometry, and the
     // size in a configure event is in window-geometry coordinates,

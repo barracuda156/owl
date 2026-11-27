@@ -21,6 +21,8 @@
 
 @interface OwlWindow : NSWindow {
     NSString *_title;
+    BOOL _borderlessZoomed;
+    NSRect _unzoomedFrame;
 }
 
 - (id) initWithSize: (NSSize) size displaySSD: (BOOL) displaySSD;

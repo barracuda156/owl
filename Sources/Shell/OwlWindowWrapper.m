@@ -29,6 +29,7 @@
     // explicit init. Roles that never touch min/max (e.g. wl_shell)
     // must still get an unclamped window out of -createWindow.
     _contentMaxSize = NSMakeSize(CGFLOAT_MAX, CGFLOAT_MAX);
+    _displaySSD = YES;
     return self;
 }
 
@@ -41,12 +42,9 @@
 }
 
 - (void) createWindow {
-    // Display native decorations (title bar, close button, resize
-    // handles) by default. We advertise zxdg_decoration_manager_v1
-    // and always answer "server side", so well-behaved clients
-    // won't draw their own decorations. For clients that draw
-    // them anyway, the SSD can be toggled off from the menu.
-    _window = [[OwlWindow alloc] initWithSize: _size displaySSD: YES];
+    // Native decorations unless the role decided the client draws
+    // its own; either way they can be toggled from the menu.
+    _window = [[OwlWindow alloc] initWithSize: _size displaySSD: _displaySSD];
     [_window setContentMinSize: _contentMinSize];
     [_window setContentMaxSize: _contentMaxSize];
 
@@ -138,6 +136,15 @@
     [_title release];
     _title = title;
     [_window setTitle: title];
+}
+
+- (void) setDisplaySSD: (BOOL) displaySSD {
+    _displaySSD = displaySSD;
+    [_window setDisplaySSD: displaySSD];
+}
+
+- (BOOL) displaySSD {
+    return _window != nil ? [_window displaySSD] : _displaySSD;
 }
 
 - (void) setView: (NSView *) view {

@@ -27,6 +27,7 @@
     NSSize _contentMinSize;
     NSSize _contentMaxSize;
     id<NSWindowDelegate> _windowDelegate;
+    BOOL _displaySSD;
 }
 
 - (OwlWindow *) window;
@@ -43,6 +44,8 @@
 - (void) setContentMinSize: (NSSize) size;
 - (void) setContentMaxSize: (NSSize) size;
 - (void) setTitle: (NSString *) title;
+- (void) setDisplaySSD: (BOOL) displaySSD;
+- (BOOL) displaySSD;
 - (void) setView: (NSView *) view;
 - (void) setWindowDelegate: (id<NSWindowDelegate>) delegate;
 

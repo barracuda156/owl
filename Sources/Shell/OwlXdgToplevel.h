@@ -47,6 +47,9 @@
     // still carry the old size and must not resize the window.
     uint32_t _sizedConfigureSerial;
     BOOL _awaitingSizedAck;
+    // Native title bar or not; decided at first map, then changed
+    // only by an explicit decoration protocol request.
+    BOOL _decorationDecided, _serverSideDecoration;
 }
 
 - (id) initWithResource: (struct wl_resource *) resource
@@ -56,6 +59,7 @@
 - (void) sendConfigureWithSize: (NSSize) size;
 
 - (OwlWindowWrapper *) windowWrapper;
+- (OwlSurface *) surface;
 
 // Both called from the static set_parent handler (before any
 // ObjC method in this file is textually defined) as well as from

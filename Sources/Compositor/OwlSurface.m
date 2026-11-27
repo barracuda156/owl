@@ -150,6 +150,14 @@ static void surface_damage_buffer_handler(
     [_pendingState setGeometry: geometry];
 }
 
+- (OwlDecorationMode) decorationMode {
+    return _decorationMode;
+}
+
+- (void) setDecorationMode: (OwlDecorationMode) mode {
+    _decorationMode = mode;
+}
+
 - (NSRect) windowGeometry {
     NSRect geometry = [_currentState geometry];
     if (geometry.size.width == 0) {

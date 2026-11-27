@@ -34,4 +34,6 @@
 
 + (void) addGlobalToDisplay: (struct wl_display *) display;
 
++ (BOOL) clientHasManager: (struct wl_client *) client;
+
 @end

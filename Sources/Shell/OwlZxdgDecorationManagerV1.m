@@ -28,6 +28,7 @@
     struct wl_resource *_resource;
     struct wl_resource *_toplevelResource;
     struct wl_listener _toplevelDestroyListener;
+    enum zxdg_toplevel_decoration_v1_mode _mode;
 }
 
 - (id) initWithResource: (struct wl_resource *) resource
@@ -62,11 +63,22 @@ static void toplevel_destroy_notify(struct wl_listener *listener, void *data) {
     wl_list_init(&self->_toplevelDestroyListener.link);
 }
 
+// Record the mode on the surface, where the toplevel picks it up
+// at map and on later commits, and tell the client.
+- (void) applyMode: (enum zxdg_toplevel_decoration_v1_mode) mode {
+    if (_toplevelResource != NULL) {
+        OwlXdgToplevel *toplevel =
+            wl_resource_get_user_data(_toplevelResource);
+        [[toplevel surface] setDecorationMode:
+            mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE
+                ? OwlDecorationModeClient
+                : OwlDecorationModeServer];
+    }
+    _mode = mode;
+}
+
 - (void) sendConfigure {
-    zxdg_toplevel_decoration_v1_send_configure(
-        _resource,
-        ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE
-    );
+    zxdg_toplevel_decoration_v1_send_configure(_resource, _mode);
 
     // Per the protocol, an xdg_surface.configure should follow
     // so that the client has something to ack.
@@ -79,6 +91,9 @@ static void toplevel_destroy_notify(struct wl_listener *listener, void *data) {
 
 static void toplevel_decoration_destroy(struct wl_resource *resource) {
     OwlZxdgToplevelDecorationV1 *self = wl_resource_get_user_data(resource);
+    // Per spec, the toplevel goes back to having no server-side
+    // decorations.
+    [self applyMode: ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE];
     [decorations removeObjectIdenticalTo: self];
     [self release];
 }
@@ -95,9 +110,10 @@ static void toplevel_decoration_set_mode_handler(
     struct wl_resource *resource,
     uint32_t mode
 ) {
-    // Whatever the client prefers, we always decorate
-    // server-side; tell it so.
     OwlZxdgToplevelDecorationV1 *self = wl_resource_get_user_data(resource);
+    [self applyMode: mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE
+        ? ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE
+        : ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE];
     [self sendConfigure];
 }
 
@@ -105,7 +121,9 @@ static void toplevel_decoration_unset_mode_handler(
     struct wl_client *client,
     struct wl_resource *resource
 ) {
+    // Ours to pick, and we prefer drawing them.
     OwlZxdgToplevelDecorationV1 *self = wl_resource_get_user_data(resource);
+    [self applyMode: ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE];
     [self sendConfigure];
 }
 
@@ -138,10 +156,8 @@ toplevel_decoration_impl = {
     // Announce the effective mode right away; the initial
     // xdg_surface.configure will follow from the client's first
     // commit as usual.
-    zxdg_toplevel_decoration_v1_send_configure(
-        resource,
-        ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE
-    );
+    [self applyMode: ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE];
+    zxdg_toplevel_decoration_v1_send_configure(resource, _mode);
 
     return self;
 }
@@ -158,8 +174,26 @@ toplevel_decoration_impl = {
 
 @implementation OwlZxdgDecorationManagerV1
 
+static NSMutableArray *managers;
+
++ (void) initialize {
+    if (managers == nil) {
+        managers = [[NSMutableArray alloc] initWithCapacity: 1];
+    }
+}
+
++ (BOOL) clientHasManager: (struct wl_client *) client {
+    for (OwlZxdgDecorationManagerV1 *manager in managers) {
+        if (wl_resource_get_client(manager->_resource) == client) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
 static void decoration_manager_destroy(struct wl_resource *resource) {
     OwlZxdgDecorationManagerV1 *self = wl_resource_get_user_data(resource);
+    [managers removeObjectIdenticalTo: self];
     [self release];
 }
 
@@ -195,6 +229,7 @@ decoration_manager_impl = {
 
 - (id) initWithResource: (struct wl_resource *) resource {
     _resource = resource;
+    [managers addObject: self];
     wl_resource_set_implementation(
         resource,
         &decoration_manager_impl,

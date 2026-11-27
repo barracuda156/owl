@@ -26,6 +26,14 @@
 @class OwlWpPresentationFeedback;
 @class OwlWpViewport;
 
+// What the client asked for through xdg-decoration or
+// org_kde_kwin_server_decoration; Unspecified until it uses either.
+typedef enum {
+    OwlDecorationModeUnspecified = 0,
+    OwlDecorationModeServer,
+    OwlDecorationModeClient
+} OwlDecorationMode;
+
 @protocol OwlSurfaceRole
 
 - (void) map;
@@ -104,6 +112,8 @@
     // the surface's view first ends up in a window on some screen.
     BOOL _hasCurrentOutputDisplayID;
     uint32_t _currentOutputDisplayID;
+
+    OwlDecorationMode _decorationMode;
 }
 
 - (id) initWithResource: (struct wl_resource *) resource;
@@ -114,6 +124,9 @@
 - (void) setRole: (id<OwlSurfaceRole>) newRole;
 
 - (void) setPendingGeometry: (NSRect) geometry;
+
+- (OwlDecorationMode) decorationMode;
+- (void) setDecorationMode: (OwlDecorationMode) mode;
 
 // The current window geometry, in surface-local coordinates
 // (y down from the top-left corner), clamped to the surface

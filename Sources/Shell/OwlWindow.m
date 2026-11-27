@@ -42,6 +42,7 @@ static BOOL left_mouse_button_is_down(void) {
 
 + (NSUInteger) styleMaskWhenDisplayingSSD: (BOOL) displaySSD {
     if (!displaySSD) {
+        // Any other bit gets a title bar on 10.6.
         return NSBorderlessWindowMask;
     }
     return NSTitledWindowMask | NSClosableWindowMask |
@@ -59,7 +60,26 @@ static BOOL left_mouse_button_is_down(void) {
                               backing: NSBackingStoreBuffered
                                 defer: NO];
 
+    // AppKit keeps the top of a titled window on screen when it is
+    // ordered in, but not that of a borderless one; place both alike.
+    NSScreen *screen = [NSScreen mainScreen];
+    if (screen != nil) {
+        NSRect visible = [screen visibleFrame];
+        NSRect frame = [self frame];
+        if (NSMaxY(frame) > NSMaxY(visible)) {
+            frame.origin.y = NSMaxY(visible) - frame.size.height;
+        }
+        if (NSMaxX(frame) > NSMaxX(visible)) {
+            frame.origin.x = NSMaxX(visible) - frame.size.width;
+        }
+        if (frame.origin.x < NSMinX(visible)) {
+            frame.origin.x = NSMinX(visible);
+        }
+        [self setFrame: frame display: NO];
+    }
+
     [self setOpaque: NO];
+    [self setHasShadow: YES];
     [self setBackgroundColor: [NSColor clearColor]];
     [self setReleasedWhenClosed: NO];
     [self setAcceptsMouseMovedEvents: YES];
@@ -88,7 +108,18 @@ static BOOL left_mouse_button_is_down(void) {
 }
 
 - (void) setDisplaySSD: (BOOL) displaySSD {
+    // -setStyleMask: is 10.6+; on 10.5 the style chosen at creation
+    // stays.
+    if (displaySSD == [self displaySSD]
+        || ![self respondsToSelector: @selector(setStyleMask:)]) {
+        return;
+    }
+    // Keep the client's content where and as big as it was.
+    NSRect content = [self contentRectForFrameRect: [self frame]];
+    _borderlessZoomed = NO;
     [self setStyleMask: [OwlWindow styleMaskWhenDisplayingSSD: displaySSD]];
+    [self setHasShadow: YES];
+    [self setFrame: [self frameRectForContentRect: content] display: YES];
     if (_title != nil) {
         [self setTitle: _title];
     }
@@ -283,6 +314,51 @@ static BOOL left_mouse_button_is_down(void) {
 
         [self setFrame: newFrame display: YES];
     }
+}
+
+// A borderless window has no resize grip on 10.6; its bottom-right
+// corner, where the grip would be, resizes it instead.
+#define RESIZE_CORNER_SIZE 14.0
+
+- (void) sendEvent: (NSEvent *) event {
+    if ([event type] == NSLeftMouseDown && ![self displaySSD]) {
+        NSPoint point = [event locationInWindow];
+        if (point.x >= [self frame].size.width - RESIZE_CORNER_SIZE
+            && point.y <= RESIZE_CORNER_SIZE) {
+            _borderlessZoomed = NO;
+            [self runInteractiveResizeWithEdges:
+                RESIZE_EDGE_BOTTOM | RESIZE_EDGE_RIGHT];
+            return;
+        }
+    }
+    [super sendEvent: event];
+}
+
+// AppKit does not zoom a window without a title bar.
+- (BOOL) isZoomed {
+    if ([self displaySSD]) {
+        return [super isZoomed];
+    }
+    return _borderlessZoomed;
+}
+
+- (void) zoom: (id) sender {
+    if ([self displaySSD]) {
+        [super zoom: sender];
+        return;
+    }
+    if (_borderlessZoomed) {
+        _borderlessZoomed = NO;
+        [self setFrame: _unzoomedFrame display: YES];
+        return;
+    }
+    NSScreen *screen = [self screen];
+    if (screen == nil) {
+        screen = [NSScreen mainScreen];
+    }
+    _unzoomedFrame = [self frame];
+    _borderlessZoomed = YES;
+    [self setFrame: [screen visibleFrame] display: YES];
 }
 
 @end
