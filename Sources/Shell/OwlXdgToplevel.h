@@ -42,6 +42,11 @@
     // addChildWindow is separate and re-applied at every -map.
     OwlXdgToplevel *_parent;
     struct wl_listener _parentDestroyListener;
+    // The serial of the last configure that asked for a size, while
+    // the client has not acked it yet: commits made before the ack
+    // still carry the old size and must not resize the window.
+    uint32_t _sizedConfigureSerial;
+    BOOL _awaitingSizedAck;
 }
 
 - (id) initWithResource: (struct wl_resource *) resource

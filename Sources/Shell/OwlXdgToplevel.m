@@ -353,7 +353,11 @@ static const struct xdg_toplevel_interface xdg_toplevel_impl = {
         size.height,
         &states
     );
-    [_xdgSurface sendConfigure];
+    uint32_t serial = [_xdgSurface sendConfigure];
+    if (size.width > 0 && size.height > 0) {
+        _sizedConfigureSerial = serial;
+        _awaitingSizedAck = YES;
+    }
     wl_array_release(&states);
     _configured = YES;
 
@@ -506,14 +510,26 @@ static const struct xdg_toplevel_interface xdg_toplevel_impl = {
     // content view so the geometry rect lands exactly in it; the
     // shadow margins around it are clipped away.
     NSRect geometry = [_surface windowGeometry];
-    [_window setContentSize: geometry.size];
+    if (_awaitingSizedAck && [_xdgSurface hasAckedSerial: _sizedConfigureSerial]) {
+        _awaitingSizedAck = NO;
+    }
+    if (!_awaitingSizedAck) {
+        [_window setContentSize: geometry.size];
+    }
 
+    // Pin the geometry's top-left corner to the content view's,
+    // also while the window and the client's size disagree.
+    CGFloat contentHeight = geometry.size.height;
+    NSWindow *window = [_window window];
+    if (window != nil) {
+        contentHeight = [[window contentView] frame].size.height;
+    }
     NSPoint origin;
     origin.x = -geometry.origin.x;
     // geometry.origin.y is measured from the surface's top edge
     // downward; Cocoa view origins are bottom-left.
-    origin.y = geometry.origin.y + geometry.size.height
-        - [_surface frame].size.height;
+    origin.y = contentHeight - [_surface frame].size.height
+        + geometry.origin.y;
     if (!NSEqualPoints([_surface frame].origin, origin)) {
         [_surface setFrameOrigin: origin];
         [_surface updateTrackingRect];

@@ -454,7 +454,9 @@ static void xdg_surface_ack_configure_handler(
     struct wl_resource *resource,
     uint32_t serial
 ) {
-    // TODO
+    OwlXdgSurface *self = wl_resource_get_user_data(resource);
+    self->_ackedAny = YES;
+    self->_lastAckedSerial = serial;
 }
 
 static void xdg_surface_get_popup_handler(
@@ -545,11 +547,17 @@ static const struct xdg_surface_interface xdg_surface_impl = {
     [super dealloc];
 }
 
-- (void) sendConfigure {
+- (uint32_t) sendConfigure {
     struct wl_client *client = wl_resource_get_client(_resource);
     struct wl_display *display = wl_client_get_display(client);
     uint32_t serial = wl_display_next_serial(display);
     xdg_surface_send_configure(_resource, serial);
+    return serial;
+}
+
+- (BOOL) hasAckedSerial: (uint32_t) serial {
+    // Serials wrap; compare by distance.
+    return _ackedAny && (int32_t) (_lastAckedSerial - serial) >= 0;
 }
 
 - (OwlSurface *) surface {

@@ -23,12 +23,19 @@
 @interface OwlXdgSurface : NSObject {
     struct wl_resource *_resource;
     OwlSurface *_surface;
+    BOOL _ackedAny;
+    uint32_t _lastAckedSerial;
 }
 
 - (id) initWithResource: (struct wl_resource *) resource
                 surface: (OwlSurface *) surface;
 
-- (void) sendConfigure;
+// Returns the serial of the xdg_surface.configure it sent.
+- (uint32_t) sendConfigure;
+
+// Whether the client has acked the configure with this serial (or
+// a later one).
+- (BOOL) hasAckedSerial: (uint32_t) serial;
 
 - (OwlSurface *) surface;
 
