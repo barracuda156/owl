@@ -152,12 +152,13 @@ static void gamma_control_set_gamma_handler(
     // layout as CGGammaValue (float) fractions, so a straight index
     // conversion preserves the channel order.
     CGGammaValue *table = malloc(sizeof(CGGammaValue) * 3 * self->_gammaSize);
+    CGError err = kCGErrorFailure;
     if (table != NULL) {
         uint32_t i;
         for (i = 0; i < 3 * self->_gammaSize; i++) {
             table[i] = (CGGammaValue) buf[i] / 65535.0f;
         }
-        CGSetDisplayTransferByTable(
+        err = CGSetDisplayTransferByTable(
             (CGDirectDisplayID) self->_displayID,
             self->_gammaSize,
             table,
@@ -167,6 +168,14 @@ static void gamma_control_set_gamma_handler(
         free(table);
     }
     free(buf);
+    if (err != kCGErrorSuccess) {
+        NSLog(@"zwlr_gamma_control_v1: CGSetDisplayTransferByTable failed: %d",
+              (int) err);
+        [liveControls removeObjectIdenticalTo: self];
+        self->_gammaSize = 0;
+        CGDisplayRestoreColorSyncSettings();
+        zwlr_gamma_control_v1_send_failed(resource);
+    }
 #else
     close(fd);
 #endif
