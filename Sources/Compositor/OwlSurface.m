@@ -1066,6 +1066,11 @@ static const struct wl_surface_interface surface_interface = {
         _exitedDuringDrag = YES;
         return;
     }
+    if (!_mouseIsInside) {
+        // No enter was sent (e.g. a tracking rect re-added under the
+        // cursor), so a leave would be a protocol violation.
+        return;
+    }
     _mouseIsInside = NO;
     if (pointer_focus_surface == self) {
         pointer_focus_surface = nil;
