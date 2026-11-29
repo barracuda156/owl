@@ -598,8 +598,15 @@ EGLAPI EGLenum EGLAPIENTRY eglQueryAPI(void) {
 #define EGL_CONTEXT_OPENGL_ROBUST_ACCESS 0x31B2
 #endif
 
+/* kCGLPFANoRecovery: without it the pixel format also holds Apple's
+ * software renderer, and the engine moves a context over to it in the
+ * middle of a frame when the card cannot do something (a GLSL
+ * construct, say). This library promises the accelerated renderer;
+ * and on the Mac OS X 10.6 PowerPC port that hand-over, with
+ * a framebuffer object bound, crashes in the engine. */
 static const CGLPixelFormatAttribute context_pixel_format[] = {
     kCGLPFAAccelerated,
+    kCGLPFANoRecovery,
     kCGLPFAColorSize, (CGLPixelFormatAttribute) 24,
     kCGLPFAAlphaSize, (CGLPixelFormatAttribute) 8,
     (CGLPixelFormatAttribute) 0
