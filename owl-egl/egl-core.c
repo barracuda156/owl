@@ -206,7 +206,10 @@ static const char *client_extensions =
 static const char *display_extensions =
     "EGL_KHR_get_all_proc_addresses "
     "EGL_KHR_create_context "
-    "EGL_KHR_surfaceless_context";
+    "EGL_KHR_surfaceless_context "
+    "EGL_EXT_buffer_age "
+    "EGL_KHR_swap_buffers_with_damage "
+    "EGL_EXT_swap_buffers_with_damage";
 
 EGLAPI const char *EGLAPIENTRY eglQueryString(
     EGLDisplay handle, EGLint name)
@@ -866,6 +869,10 @@ static EGLBoolean context_check_extensions(struct owl_egl_context *context) {
 
 /* ---------- Surfaces ---------- */
 
+#ifndef EGL_BUFFER_AGE_EXT
+#define EGL_BUFFER_AGE_EXT 0x313D
+#endif
+
 static void window_destroyed(void *driver_private) {
     struct owl_egl_surface *surface = driver_private;
 
@@ -1021,6 +1028,17 @@ EGLAPI EGLBoolean EGLAPIENTRY eglQuerySurface(
     case EGL_SWAP_BEHAVIOR:
         *value = EGL_BUFFER_DESTROYED;
         return EGL_TRUE;
+    case EGL_BUFFER_AGE_EXT:
+        /* How many swaps ago the back buffer was the frame on screen
+         * (nothing has drawn into it since); 0: never. */
+        if (owl_egl_thread_state()->current_surface != surface) {
+            owl_egl_set_error(EGL_BAD_SURFACE);
+            return EGL_FALSE;
+        }
+        *value = surface->back != NULL && surface->back->presented_at != 0 ?
+                 (EGLint) (surface->swap_count + 1 -
+                           surface->back->presented_at) : 0;
+        return EGL_TRUE;
     case EGL_MULTISAMPLE_RESOLVE:
         *value = EGL_MULTISAMPLE_RESOLVE_DEFAULT;
         return EGL_TRUE;
@@ -1144,12 +1162,66 @@ EGLAPI EGLBoolean EGLAPIENTRY eglMakeCurrent(
     return EGL_TRUE;
 }
 
-EGLAPI EGLBoolean EGLAPIENTRY eglSwapBuffers(
-    EGLDisplay handle, EGLSurface surface_handle)
+/* The GL engine shim of the Mac OS X 10.6 PowerPC port has no GPU
+ * memory to share between processes: it copies a surface-backed
+ * framebuffer into the IOSurface at glFlush. Told which part of the
+ * buffer differs from what the surface holds, it copies only that.
+ * Apple's own engine has no such entry and no need of one. */
+typedef long (*surface_damage_function)(
+    CGLContextObj, GLuint, GLint, GLint, GLsizei, GLsizei);
+static surface_damage_function surface_damage_hint;
+static pthread_once_t surface_damage_once = PTHREAD_ONCE_INIT;
+
+static void surface_damage_lookup(void) {
+    void *engine = dlopen(
+        "/System/Library/Frameworks/OpenGL.framework/Versions/A/"
+        "Resources/GLEngine.bundle/GLEngine",
+        RTLD_LAZY | RTLD_LOCAL
+    );
+
+    if (engine != NULL) {
+        surface_damage_hint =
+            (surface_damage_function) dlsym(engine, "gltSurfaceDamage");
+    }
+}
+
+static void rect_union(struct owl_egl_rect *into,
+                       const struct owl_egl_rect *rect)
+{
+    int x0, y0, x1, y1;
+
+    if (rect->width <= 0 || rect->height <= 0) {
+        return;
+    }
+    if (into->width <= 0 || into->height <= 0) {
+        *into = *rect;
+        return;
+    }
+    x0 = into->x < rect->x ? into->x : rect->x;
+    y0 = into->y < rect->y ? into->y : rect->y;
+    x1 = into->x + into->width > rect->x + rect->width ?
+         into->x + into->width : rect->x + rect->width;
+    y1 = into->y + into->height > rect->y + rect->height ?
+         into->y + into->height : rect->y + rect->height;
+    into->x = x0;
+    into->y = y0;
+    into->width = x1 - x0;
+    into->height = y1 - y0;
+}
+
+/* rects: n_rects of {x, y, width, height}, what this frame changed
+ * against the previous one; none means everything. */
+static EGLBoolean swap_buffers(
+    EGLDisplay handle, EGLSurface surface_handle,
+    const EGLint *rects, EGLint n_rects)
 {
     struct owl_egl_surface *surface = surface_handle;
     struct owl_egl_thread *thread = owl_egl_thread_state();
+    struct owl_egl_buffer *buffer;
+    struct owl_egl_rect whole, damage, stale;
+    unsigned long swap, past;
     GLuint saved_binding;
+    EGLint i;
 
     if (display_from_handle(handle) == NULL) {
         owl_egl_set_error(EGL_BAD_DISPLAY);
@@ -1161,9 +1233,79 @@ EGLAPI EGLBoolean EGLAPIENTRY eglSwapBuffers(
         owl_egl_set_error(EGL_BAD_SURFACE);
         return EGL_FALSE;
     }
+    if (n_rects < 0 || (n_rects > 0 && rects == NULL)) {
+        owl_egl_set_error(EGL_BAD_PARAMETER);
+        return EGL_FALSE;
+    }
     if (surface->window == NULL) {
         owl_egl_set_error(EGL_BAD_NATIVE_WINDOW);
         return EGL_FALSE;
+    }
+    buffer = surface->back;
+    if (buffer == NULL) {
+        owl_egl_set_error(EGL_BAD_SURFACE);
+        return EGL_FALSE;
+    }
+
+    whole.x = 0;
+    whole.y = 0;
+    whole.width = buffer->width;
+    whole.height = buffer->height;
+    if (n_rects == 0) {
+        damage = whole;
+    } else {
+        memset(&damage, 0, sizeof damage);
+        for (i = 0; i < n_rects; i++) {
+            struct owl_egl_rect rect;
+
+            rect.x = rects[4 * i];
+            rect.y = rects[4 * i + 1];
+            rect.width = rects[4 * i + 2];
+            rect.height = rects[4 * i + 3];
+            rect_union(&damage, &rect);
+        }
+        /* Clip to the buffer. */
+        if (damage.x < 0) {
+            damage.width += damage.x;
+            damage.x = 0;
+        }
+        if (damage.y < 0) {
+            damage.height += damage.y;
+            damage.y = 0;
+        }
+        if (damage.x + damage.width > whole.width) {
+            damage.width = whole.width - damage.x;
+        }
+        if (damage.y + damage.height > whole.height) {
+            damage.height = whole.height - damage.y;
+        }
+        if (damage.width <= 0 || damage.height <= 0) {
+            memset(&damage, 0, sizeof damage);
+        }
+    }
+
+    /* The buffer still holds the frame it was presented with, and so
+     * does the IOSurface: they differ from the new frame by at most
+     * the damage of every swap since, this one included. */
+    swap = ++surface->swap_count;
+    surface->damage[swap % OWL_EGL_DAMAGE_HISTORY] = damage;
+    if (buffer->presented_at == 0 ||
+        swap - buffer->presented_at > OWL_EGL_DAMAGE_HISTORY)
+    {
+        stale = whole;
+    } else {
+        memset(&stale, 0, sizeof stale);
+        for (past = buffer->presented_at + 1; past <= swap; past++) {
+            rect_union(&stale,
+                       &surface->damage[past % OWL_EGL_DAMAGE_HISTORY]);
+        }
+    }
+    buffer->presented_at = swap;
+    pthread_once(&surface_damage_once, surface_damage_lookup);
+    if (surface_damage_hint != NULL) {
+        surface_damage_hint(
+            thread->current_context->cgl, buffer->fbo,
+            stale.x, stale.y, stale.width, stale.height);
     }
 
     /* Per Apple, glFlush is what makes IOSurface-backed rendering
@@ -1171,7 +1313,7 @@ EGLAPI EGLBoolean EGLAPIENTRY eglSwapBuffers(
      * contexts). */
     glFlush();
 
-    if (!owl_egl_surface_swap(surface)) {
+    if (!owl_egl_surface_swap(surface, &damage)) {
         owl_egl_set_error(EGL_BAD_SURFACE);
         return EGL_FALSE;
     }
@@ -1190,6 +1332,12 @@ EGLAPI EGLBoolean EGLAPIENTRY eglSwapBuffers(
 
     owl_egl_set_error(EGL_SUCCESS);
     return EGL_TRUE;
+}
+
+EGLAPI EGLBoolean EGLAPIENTRY eglSwapBuffers(
+    EGLDisplay handle, EGLSurface surface_handle)
+{
+    return swap_buffers(handle, surface_handle, NULL, 0);
 }
 
 EGLAPI EGLBoolean EGLAPIENTRY eglSwapInterval(
@@ -1431,14 +1579,14 @@ EGLAPI EGLBoolean EGLAPIENTRY eglSwapBuffersWithDamageKHR(
     EGLDisplay handle, EGLSurface surface_handle,
     const EGLint *rects, EGLint n_rects)
 {
-    return eglSwapBuffers(handle, surface_handle);
+    return swap_buffers(handle, surface_handle, rects, n_rects);
 }
 
 EGLAPI EGLBoolean EGLAPIENTRY eglSwapBuffersWithDamageEXT(
     EGLDisplay handle, EGLSurface surface_handle,
     const EGLint *rects, EGLint n_rects)
 {
-    return eglSwapBuffers(handle, surface_handle);
+    return swap_buffers(handle, surface_handle, rects, n_rects);
 }
 
 /* ---------- eglGetProcAddress ---------- */

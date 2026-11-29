@@ -103,6 +103,9 @@ struct owl_egl_buffer {
     int height;
     /* Attached by a commit and not yet released by the compositor. */
     int busy;
+    /* The swap that presented this buffer last (0: never). Its
+     * content is still that frame: EGL_EXT_buffer_age. */
+    unsigned long presented_at;
 
     /* GL names live in a specific CGL context; recreated if the
      * surface is later used with a different context. */
@@ -114,6 +117,16 @@ struct owl_egl_buffer {
 };
 
 #define OWL_EGL_BUFFER_COUNT 3
+
+/* In buffer coordinates, origin at the bottom left (as GL and the EGL
+ * damage extensions have it). */
+struct owl_egl_rect {
+    int x, y, width, height;
+};
+
+/* Swaps whose damage is remembered: more than a buffer can be old
+ * with OWL_EGL_BUFFER_COUNT of them in rotation. */
+#define OWL_EGL_DAMAGE_HISTORY 8
 
 struct owl_egl_surface {
     struct owl_egl_display *display;
@@ -129,6 +142,10 @@ struct owl_egl_surface {
     struct owl_egl_buffer *back;
     struct wl_callback *frame_callback;
     int swap_interval;
+    /* Swaps done, and the damage of the latest ones (one bounding box
+     * each), at index swap number modulo the history length. */
+    unsigned long swap_count;
+    struct owl_egl_rect damage[OWL_EGL_DAMAGE_HISTORY];
     /* Per EGL spec the viewport and scissor are initialized to the
      * surface size the first time a context is made current with it. */
     int viewport_initialized;
@@ -161,7 +178,8 @@ EGLBoolean owl_egl_display_connect(struct owl_egl_display *display);
 void owl_egl_display_disconnect(struct owl_egl_display *display);
 struct owl_egl_buffer *owl_egl_surface_acquire_buffer(
     struct owl_egl_surface *surface);
-EGLBoolean owl_egl_surface_swap(struct owl_egl_surface *surface);
+EGLBoolean owl_egl_surface_swap(struct owl_egl_surface *surface,
+                                const struct owl_egl_rect *damage);
 void owl_egl_buffer_destroy(struct owl_egl_buffer *buffer);
 void owl_egl_surface_destroy_buffers(struct owl_egl_surface *surface);
 EGLBoolean owl_egl_buffer_ensure_gl(struct owl_egl_buffer *buffer,

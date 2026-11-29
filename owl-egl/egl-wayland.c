@@ -377,7 +377,10 @@ static const struct wl_callback_listener frame_listener = {
     frame_done
 };
 
-EGLBoolean owl_egl_surface_swap(struct owl_egl_surface *surface) {
+/* damage: what this frame changed against the previous one. */
+EGLBoolean owl_egl_surface_swap(struct owl_egl_surface *surface,
+                                const struct owl_egl_rect *damage)
+{
     struct owl_egl_display *display = surface->display;
     struct owl_egl_buffer *buffer = surface->back;
 
@@ -409,8 +412,13 @@ EGLBoolean owl_egl_surface_swap(struct owl_egl_surface *surface) {
         surface->frame_callback, &frame_listener, surface);
 
     wl_surface_attach(surface->wl_surface, buffer->wl_buffer, 0, 0);
-    wl_surface_damage(
-        surface->wl_surface, 0, 0, buffer->width, buffer->height);
+    if (damage->width > 0 && damage->height > 0) {
+        /* Surface coordinates have their origin at the top left. */
+        wl_surface_damage(
+            surface->wl_surface, damage->x,
+            buffer->height - damage->y - damage->height,
+            damage->width, damage->height);
+    }
     wl_surface_commit(surface->wl_surface);
     buffer->busy = 1;
     wl_display_flush(display->wl_display);
