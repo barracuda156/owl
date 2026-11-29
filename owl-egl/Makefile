@@ -11,6 +11,9 @@
 #   DYLD_LIBRARY_PATH=$(PREFIX)/lib/owl-egl <client>
 # (dyld overrides by leaf name, so no relinking is needed).
 #
+# libGL.1.dylib goes with it (gl-library.c): Apple's GL under the leaf
+# name of Mesa's libGL, for clients that take GL from "the" libGL.
+#
 # EGL headers come from the installed mesa port, whose eglplatform.h
 # carries the Apple pointer-native-types fix; this library implements
 # that ABI.
@@ -24,6 +27,7 @@ MIG ?= mig
 PROTO = ../Sources/Protocol
 
 LIB = libEGL.1.dylib
+GLLIB = libGL.1.dylib
 LIBDIR = $(PREFIX)/lib/owl-egl
 
 CFLAGS ?= -O2 -g
@@ -50,7 +54,7 @@ OBJS = \
 	owl-mach-ipc-unstable-v1-mig-user.o \
 	owl-iosurface-unstable-v1-mig-user.o
 
-all: $(LIB)
+all: $(LIB) $(GLLIB)
 
 $(LIB): $(OBJS)
 	$(CC) -dynamiclib -o $@ $(OBJS) \
@@ -59,6 +63,14 @@ $(LIB): $(OBJS)
 		-mmacosx-version-min=10.6 \
 		$(LIBS)
 	ln -sf $(LIB) libEGL.dylib
+
+# Compatibility version: Mesa's libGL.1.dylib has 4.
+$(GLLIB): gl-library.o $(LIB)
+	$(CC) -dynamiclib -o $@ gl-library.o \
+		-install_name $(LIBDIR)/$(GLLIB) \
+		-compatibility_version 4 -current_version 4 \
+		-mmacosx-version-min=10.6 \
+		-Wl,-reexport_framework,OpenGL $(LIB)
 
 %-client-protocol.h: $(PROTO)/%.xml
 	$(WAYLAND_SCANNER) client-header $< $@
@@ -86,13 +98,13 @@ owl-iosurface-unstable-v1-mig-user.c owl-iosurface-unstable-v1-mig.h: \
 egl-core.o egl-wayland.o egl-mach.o egl-fbzero.o: \
 	owl-egl-private.h $(GENERATED_HEADERS)
 
-install: $(LIB)
+install: $(LIB) $(GLLIB)
 	mkdir -p $(DESTDIR)$(LIBDIR)
-	cp $(LIB) $(DESTDIR)$(LIBDIR)/
+	cp $(LIB) $(GLLIB) $(DESTDIR)$(LIBDIR)/
 	ln -sf $(LIB) $(DESTDIR)$(LIBDIR)/libEGL.dylib
 
 clean:
-	rm -f $(LIB) libEGL.dylib $(OBJS) \
+	rm -f $(LIB) libEGL.dylib $(GLLIB) gl-library.o $(OBJS) \
 		$(GENERATED_HEADERS) \
 		owl-mach-ipc-unstable-v1-protocol.c \
 		owl-iosurface-unstable-v1-protocol.c \
