@@ -204,7 +204,9 @@ static const char *client_extensions =
     "EGL_KHR_client_get_all_proc_addresses";
 
 static const char *display_extensions =
-    "EGL_KHR_get_all_proc_addresses";
+    "EGL_KHR_get_all_proc_addresses "
+    "EGL_KHR_create_context "
+    "EGL_KHR_surfaceless_context";
 
 EGLAPI const char *EGLAPIENTRY eglQueryString(
     EGLDisplay handle, EGLint name)
@@ -408,10 +410,12 @@ EGLAPI EGLBoolean EGLAPIENTRY eglChooseConfig(
 {
     /* Requested minimums / exact values. */
     EGLint want_surface_type = EGL_WINDOW_BIT;
-    /* Spec default for EGL_RENDERABLE_TYPE is EGL_OPENGL_ES_BIT; we
-     * honor that (an ES-only request correctly matches nothing here
-     * and lets clients fall back to their desktop GL path). */
-    EGLint want_renderable = EGL_OPENGL_ES_BIT;
+    /* An explicit ES-only request correctly matches nothing here and
+     * lets clients fall back to their desktop GL path. The spec default
+     * for EGL_RENDERABLE_TYPE is EGL_OPENGL_ES_BIT too, but a client
+     * that leaves it out and then binds EGL_OPENGL_API (GTK 4) has to
+     * find the configs, so an absent attribute matches them. */
+    EGLint want_renderable = EGL_DONT_CARE;
     EGLint want_red = 0, want_green = 0, want_blue = 0, want_alpha = 0;
     EGLint want_depth = 0, want_stencil = 0, want_buffer_size = 0;
     EGLint want_samples = 0, want_sample_buffers = 0;
@@ -574,6 +578,65 @@ EGLAPI EGLenum EGLAPIENTRY eglQueryAPI(void) {
 
 /* ---------- Contexts ---------- */
 
+#ifndef EGL_CONTEXT_MAJOR_VERSION_KHR
+#define EGL_CONTEXT_MAJOR_VERSION_KHR 0x3098
+#define EGL_CONTEXT_MINOR_VERSION_KHR 0x30FB
+#define EGL_CONTEXT_FLAGS_KHR 0x30FC
+#define EGL_CONTEXT_OPENGL_PROFILE_MASK_KHR 0x30FD
+#define EGL_CONTEXT_OPENGL_RESET_NOTIFICATION_STRATEGY_KHR 0x31BD
+#define EGL_NO_RESET_NOTIFICATION_KHR 0x31BE
+#define EGL_CONTEXT_OPENGL_DEBUG_BIT_KHR 0x00000001
+#define EGL_CONTEXT_OPENGL_FORWARD_COMPATIBLE_BIT_KHR 0x00000002
+#define EGL_CONTEXT_OPENGL_ROBUST_ACCESS_BIT_KHR 0x00000004
+#endif
+#ifndef EGL_CONTEXT_OPENGL_DEBUG
+#define EGL_CONTEXT_OPENGL_DEBUG 0x31B0
+#define EGL_CONTEXT_OPENGL_FORWARD_COMPATIBLE 0x31B1
+#define EGL_CONTEXT_OPENGL_ROBUST_ACCESS 0x31B2
+#endif
+
+static const CGLPixelFormatAttribute context_pixel_format[] = {
+    kCGLPFAAccelerated,
+    kCGLPFAColorSize, (CGLPixelFormatAttribute) 24,
+    kCGLPFAAlphaSize, (CGLPixelFormatAttribute) 8,
+    (CGLPixelFormatAttribute) 0
+};
+
+/* The OpenGL version every context of this library has: that of the
+ * accelerated renderer in CGL's legacy profile (2.1 at most). Read
+ * once from a throwaway context; 0.0 if there is no such renderer. */
+static pthread_once_t renderer_version_once = PTHREAD_ONCE_INIT;
+static int renderer_version_major, renderer_version_minor;
+
+static void renderer_version_probe(void) {
+    CGLContextObj saved = CGLGetCurrentContext();
+    CGLPixelFormatObj pixel_format = NULL;
+    CGLContextObj context = NULL;
+    GLint virtual_screens = 0;
+    const char *version;
+
+    if (CGLChoosePixelFormat(context_pixel_format, &pixel_format,
+                             &virtual_screens) != kCGLNoError ||
+        pixel_format == NULL)
+    {
+        return;
+    }
+    if (CGLCreateContext(pixel_format, NULL, &context) == kCGLNoError &&
+        context != NULL)
+    {
+        if (CGLSetCurrentContext(context) == kCGLNoError) {
+            version = (const char *) glGetString(GL_VERSION);
+            if (version != NULL) {
+                sscanf(version, "%d.%d", &renderer_version_major,
+                       &renderer_version_minor);
+            }
+        }
+        CGLSetCurrentContext(saved);
+        CGLDestroyContext(context);
+    }
+    CGLDestroyPixelFormat(pixel_format);
+}
+
 EGLAPI EGLContext EGLAPIENTRY eglCreateContext(
     EGLDisplay handle, EGLConfig config_handle,
     EGLContext share_handle, const EGLint *attrib_list)
@@ -581,15 +644,11 @@ EGLAPI EGLContext EGLAPIENTRY eglCreateContext(
     struct owl_egl_display *display = display_from_handle(handle);
     const struct owl_egl_config *config;
     struct owl_egl_context *context, *share = NULL;
-    CGLPixelFormatAttribute attributes[] = {
-        kCGLPFAAccelerated,
-        kCGLPFAColorSize, (CGLPixelFormatAttribute) 24,
-        kCGLPFAAlphaSize, (CGLPixelFormatAttribute) 8,
-        (CGLPixelFormatAttribute) 0
-    };
     CGLPixelFormatObj pixel_format;
     GLint virtual_screens = 0;
     CGLError cgl_error;
+    EGLint major = 1, minor = 0, flags = 0;
+    EGLint reset_strategy = EGL_NO_RESET_NOTIFICATION_KHR;
     EGLint i;
 
     if (display == NULL) {
@@ -613,23 +672,78 @@ EGLAPI EGLContext EGLAPIENTRY eglCreateContext(
         EGLint attribute = attrib_list[i];
         EGLint value = attrib_list[i + 1];
 
+        /* EGL_KHR_create_context, and the EGL 1.5 spellings of its
+         * flag bits. */
         switch (attribute) {
-        case EGL_CONTEXT_CLIENT_VERSION: /* == EGL_CONTEXT_MAJOR_VERSION */
-            if (value > 2) {
-                /* Only the CGL legacy profile (GL 2.x) is offered. */
-                owl_egl_set_error(EGL_BAD_MATCH);
-                return EGL_NO_CONTEXT;
+        case EGL_CONTEXT_MAJOR_VERSION_KHR: /* == EGL_CONTEXT_CLIENT_VERSION */
+            major = value;
+            break;
+        case EGL_CONTEXT_MINOR_VERSION_KHR:
+            minor = value;
+            break;
+        case EGL_CONTEXT_FLAGS_KHR:
+            flags = value;
+            break;
+        case EGL_CONTEXT_OPENGL_PROFILE_MASK_KHR:
+            /* Only means something from OpenGL 3.2 on. */
+            break;
+        case EGL_CONTEXT_OPENGL_RESET_NOTIFICATION_STRATEGY_KHR:
+            reset_strategy = value;
+            break;
+        case EGL_CONTEXT_OPENGL_DEBUG:
+            if (value) {
+                flags |= EGL_CONTEXT_OPENGL_DEBUG_BIT_KHR;
+            }
+            break;
+        case EGL_CONTEXT_OPENGL_FORWARD_COMPATIBLE:
+            if (value) {
+                flags |= EGL_CONTEXT_OPENGL_FORWARD_COMPATIBLE_BIT_KHR;
+            }
+            break;
+        case EGL_CONTEXT_OPENGL_ROBUST_ACCESS:
+            if (value) {
+                flags |= EGL_CONTEXT_OPENGL_ROBUST_ACCESS_BIT_KHR;
             }
             break;
         default:
-            /* Without EGL_KHR_create_context advertised, clients
-             * should not pass anything else; be forgiving. */
+            /* Attributes of extensions that are not advertised: be
+             * forgiving. */
             break;
         }
     }
 
+    if (major < 1 || minor < 0 ||
+        (flags & ~(EGL_CONTEXT_OPENGL_DEBUG_BIT_KHR |
+                   EGL_CONTEXT_OPENGL_FORWARD_COMPATIBLE_BIT_KHR |
+                   EGL_CONTEXT_OPENGL_ROBUST_ACCESS_BIT_KHR)) != 0)
+    {
+        owl_egl_set_error(EGL_BAD_ATTRIBUTE);
+        return EGL_NO_CONTEXT;
+    }
+    /* What CGL's legacy profile cannot be: OpenGL 3.0 or later
+     * (a request below 3.0 may not be answered with more than 3.0 either,
+     * and forward-compatible contexts do not exist below it), robust
+     * access, reset notification; nor a later version than the
+     * renderer has. The debug bit asks for nothing that has to be
+     * refused. Clients such as GTK walk down a list of versions and
+     * profiles and rely on EGL_BAD_MATCH for each one that is not
+     * there. */
+    pthread_once(&renderer_version_once, renderer_version_probe);
+    if (major >= 3 ||
+        (flags & (EGL_CONTEXT_OPENGL_FORWARD_COMPATIBLE_BIT_KHR |
+                  EGL_CONTEXT_OPENGL_ROBUST_ACCESS_BIT_KHR)) != 0 ||
+        reset_strategy != EGL_NO_RESET_NOTIFICATION_KHR ||
+        (renderer_version_major != 0 &&
+         (major > renderer_version_major ||
+          (major == renderer_version_major &&
+           minor > renderer_version_minor))))
+    {
+        owl_egl_set_error(EGL_BAD_MATCH);
+        return EGL_NO_CONTEXT;
+    }
+
     cgl_error = CGLChoosePixelFormat(
-        attributes, &pixel_format, &virtual_screens);
+        context_pixel_format, &pixel_format, &virtual_screens);
     if (cgl_error != kCGLNoError || virtual_screens == 0 ||
         pixel_format == NULL)
     {
@@ -968,8 +1082,8 @@ EGLAPI EGLBoolean EGLAPIENTRY eglMakeCurrent(
         return EGL_TRUE;
     }
 
-    if (draw_handle != read_handle || surface == NULL) {
-        /* No separate read surfaces, no surfaceless contexts. */
+    if (draw_handle != read_handle) {
+        /* No separate read surfaces. */
         owl_egl_set_error(EGL_BAD_MATCH);
         return EGL_FALSE;
     }
@@ -983,6 +1097,19 @@ EGLAPI EGLBoolean EGLAPIENTRY eglMakeCurrent(
         CGLSetCurrentContext(NULL);
         owl_egl_set_error(EGL_BAD_MATCH);
         return EGL_FALSE;
+    }
+
+    if (surface == NULL) {
+        /* EGL_KHR_surfaceless_context: current without a surface, for
+         * clients that draw into framebuffer objects of their own
+         * (a CGL context needs no drawable for that). Framebuffer 0 is
+         * then the real, incomplete one. */
+        owl_egl_fbzero_make_current(0);
+        thread->current_display = display;
+        thread->current_context = context;
+        thread->current_surface = NULL;
+        owl_egl_set_error(EGL_SUCCESS);
+        return EGL_TRUE;
     }
 
     if (surface->back == NULL) {
@@ -1131,7 +1258,8 @@ EGLAPI EGLBoolean EGLAPIENTRY eglQueryContext(
         *value = EGL_OPENGL_API;
         return EGL_TRUE;
     case EGL_CONTEXT_CLIENT_VERSION:
-        *value = 2;
+        pthread_once(&renderer_version_once, renderer_version_probe);
+        *value = renderer_version_major != 0 ? renderer_version_major : 2;
         return EGL_TRUE;
     case EGL_RENDER_BUFFER:
         *value = EGL_BACK_BUFFER;
