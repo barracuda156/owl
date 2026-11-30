@@ -7,9 +7,10 @@
 # Install:  make install [PREFIX=/opt/local] [DESTDIR=...]
 #
 # The library installs into $(PREFIX)/lib/owl-egl/ so it never
-# collides with Mesa's libEGL; clients opt in at runtime with
-#   DYLD_LIBRARY_PATH=$(PREFIX)/lib/owl-egl <client>
-# (dyld overrides by leaf name, so no relinking is needed).
+# collides with the system libEGL; clients opt in at runtime with
+#   owl-egl-run <client>
+# which sets DYLD_LIBRARY_PATH=$(PREFIX)/lib/owl-egl (dyld overrides
+# by leaf name, so no relinking is needed).
 #
 # libGL.1.dylib goes with it (gl-library.c): Apple's GL under the leaf
 # name of Mesa's libGL, for clients that take GL from "the" libGL.
@@ -29,6 +30,7 @@ PROTO = ../Sources/Protocol
 LIB = libEGL.1.dylib
 GLLIB = libGL.1.dylib
 LIBDIR = $(PREFIX)/lib/owl-egl
+BINDIR = $(PREFIX)/bin
 
 CFLAGS ?= -O2 -g
 CFLAGS += -Wall -std=gnu99 -mmacosx-version-min=10.6 -I. \
@@ -99,9 +101,12 @@ egl-core.o egl-wayland.o egl-mach.o egl-fbzero.o: \
 	owl-egl-private.h $(GENERATED_HEADERS)
 
 install: $(LIB) $(GLLIB)
-	mkdir -p $(DESTDIR)$(LIBDIR)
+	mkdir -p $(DESTDIR)$(LIBDIR) $(DESTDIR)$(BINDIR)
 	cp $(LIB) $(GLLIB) $(DESTDIR)$(LIBDIR)/
 	ln -sf $(LIB) $(DESTDIR)$(LIBDIR)/libEGL.dylib
+	sed 's|@LIBDIR@|$(LIBDIR)|g' owl-egl-run.in \
+		> $(DESTDIR)$(BINDIR)/owl-egl-run
+	chmod 755 $(DESTDIR)$(BINDIR)/owl-egl-run
 
 clean:
 	rm -f $(LIB) libEGL.dylib $(GLLIB) gl-library.o $(OBJS) \
