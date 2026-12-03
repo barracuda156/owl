@@ -176,6 +176,7 @@ extern pthread_mutex_t owl_egl_lock;
 /* egl-wayland.c */
 EGLBoolean owl_egl_display_connect(struct owl_egl_display *display);
 void owl_egl_display_disconnect(struct owl_egl_display *display);
+int owl_egl_surface_back_is_stale(const struct owl_egl_surface *surface);
 struct owl_egl_buffer *owl_egl_surface_acquire_buffer(
     struct owl_egl_surface *surface);
 EGLBoolean owl_egl_surface_swap(struct owl_egl_surface *surface,

@@ -293,6 +293,25 @@ void owl_egl_surface_destroy_buffers(struct owl_egl_surface *surface) {
     surface->back = NULL;
 }
 
+static void window_size(const struct owl_egl_surface *surface,
+                        int *width, int *height)
+{
+    *width = surface->window->width > 0 ? surface->window->width : 1;
+    *height = surface->window->height > 0 ? surface->window->height : 1;
+}
+
+/* Whether the back buffer no longer has the window's size, i.e. the
+ * client resized the wl_egl_window since the buffer was acquired. */
+int owl_egl_surface_back_is_stale(const struct owl_egl_surface *surface) {
+    int width, height;
+
+    if (surface->window == NULL || surface->back == NULL) {
+        return 0;
+    }
+    window_size(surface, &width, &height);
+    return surface->back->width != width || surface->back->height != height;
+}
+
 /* Find (or create) a non-busy buffer of the window's current size.
  * Buffers of a stale size are destroyed as they become free, which is
  * how resizes take effect. Blocks dispatching our queue if all
@@ -307,14 +326,7 @@ struct owl_egl_buffer *owl_egl_surface_acquire_buffer(
     if (surface->window == NULL) {
         return NULL;
     }
-    width = surface->window->width;
-    height = surface->window->height;
-    if (width <= 0) {
-        width = 1;
-    }
-    if (height <= 0) {
-        height = 1;
-    }
+    window_size(surface, &width, &height);
 
     wl_display_dispatch_queue_pending(display->wl_display, display->queue);
 

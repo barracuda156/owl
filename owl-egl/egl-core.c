@@ -888,6 +888,41 @@ static void window_destroyed(void *driver_private) {
     }
 }
 
+/* Give a surface that is current on this thread a back buffer of
+ * the window's new size, keeping the client's framebuffer binding
+ * (or moving "framebuffer 0" along). */
+static EGLBoolean replace_stale_back(struct owl_egl_surface *surface,
+                                     struct owl_egl_context *context)
+{
+    struct owl_egl_thread *thread = owl_egl_thread_state();
+    GLuint saved_binding = owl_egl_fbzero_real_binding();
+
+    surface->back = owl_egl_surface_acquire_buffer(surface);
+    if (surface->back == NULL ||
+        !owl_egl_buffer_ensure_gl(surface->back, context))
+    {
+        return EGL_FALSE;
+    }
+    owl_egl_fbzero_rebind(surface->back->fbo);
+    if (!thread->app_at_zero) {
+        owl_egl_fbzero_restore(saved_binding);
+    }
+    return EGL_TRUE;
+}
+
+static void window_resized(struct wl_egl_window *window, void *data) {
+    struct owl_egl_surface *surface = data;
+    struct owl_egl_thread *thread = owl_egl_thread_state();
+
+    if (surface == NULL || thread->current_surface != surface ||
+        thread->current_context == NULL ||
+        !owl_egl_surface_back_is_stale(surface))
+    {
+        return;
+    }
+    replace_stale_back(surface, thread->current_context);
+}
+
 EGLAPI EGLSurface EGLAPIENTRY eglCreateWindowSurface(
     EGLDisplay handle, EGLConfig config_handle,
     EGLNativeWindowType native_window, const EGLint *attrib_list)
@@ -946,6 +981,7 @@ EGLAPI EGLSurface EGLAPIENTRY eglCreateWindowSurface(
 
     window->driver_private = surface;
     window->destroy_window_callback = window_destroyed;
+    window->resize_callback = window_resized;
 
     owl_egl_set_error(EGL_SUCCESS);
     return (EGLSurface) surface;
@@ -994,6 +1030,7 @@ EGLAPI EGLBoolean EGLAPIENTRY eglDestroySurface(
     if (surface->window != NULL) {
         surface->window->driver_private = NULL;
         surface->window->destroy_window_callback = NULL;
+        surface->window->resize_callback = NULL;
     }
     wl_proxy_wrapper_destroy(surface->wrapped_surface);
     free(surface);
@@ -1137,7 +1174,7 @@ EGLAPI EGLBoolean EGLAPIENTRY eglMakeCurrent(
         return EGL_TRUE;
     }
 
-    if (surface->back == NULL) {
+    if (surface->back == NULL || owl_egl_surface_back_is_stale(surface)) {
         surface->back = owl_egl_surface_acquire_buffer(surface);
         if (surface->back == NULL) {
             CGLSetCurrentContext(NULL);
