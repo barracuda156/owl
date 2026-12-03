@@ -1253,6 +1253,21 @@ static void rect_union(struct owl_egl_rect *into,
     into->height = y1 - y0;
 }
 
+/* The colour attachment always has alpha, and the compositor uses it;
+ * a config without alpha promises an opaque window. */
+static void make_opaque(struct owl_egl_buffer *buffer) {
+    GLuint saved_binding = owl_egl_fbzero_real_binding();
+
+    glPushAttrib(GL_COLOR_BUFFER_BIT | GL_SCISSOR_BIT);
+    glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, buffer->fbo);
+    glDisable(GL_SCISSOR_TEST);
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glPopAttrib();
+    glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, saved_binding);
+}
+
 /* rects: n_rects of {x, y, width, height}, what this frame changed
  * against the previous one; none means everything. */
 static EGLBoolean swap_buffers(
@@ -1345,6 +1360,9 @@ static EGLBoolean swap_buffers(
         }
     }
     buffer->presented_at = swap;
+    if (surface->config->alpha_size == 0) {
+        make_opaque(buffer);
+    }
     pthread_once(&surface_damage_once, surface_damage_lookup);
     if (surface_damage_hint != NULL) {
         surface_damage_hint(
