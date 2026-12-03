@@ -28,7 +28,9 @@
  * the DYLD_LIBRARY_PATH that selects owl-egl selects it too. It
  * re-exports Apple's OpenGL framework, except for the entry points
  * that the framebuffer-zero remapping (egl-fbzero.c) has to see, which
- * go to the same wrappers eglGetProcAddress hands out. It has no GLX.
+ * go to the same wrappers eglGetProcAddress hands out. Of GLX it has
+ * only what libepoxy asks this library for when the context is not
+ * a GLX one.
  *
  * There must never be a libGL.dylib (no ".1") in this directory: that
  * is the leaf name of Apple's own libGL inside the framework.
@@ -70,4 +72,11 @@ void glGetIntegerv(GLenum pname, GLint *params) {
             eglGetProcAddress("glGetIntegerv");
     }
     function(pname, params);
+}
+
+/* libepoxy, which opens this library as its GLX library too, asks it
+ * whether a GLX context is current before it looks at EGL, and aborts
+ * if the symbol is missing. There never is one. */
+void *glXGetCurrentContext(void) {
+    return NULL;
 }
