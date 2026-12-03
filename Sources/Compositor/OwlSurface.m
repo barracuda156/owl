@@ -176,12 +176,48 @@ static void surface_damage_buffer_handler(
 }
 
 - (void) setUpGL {
-    NSOpenGLPixelFormatAttribute attrs[] = { 0 };
+    NSOpenGLPixelFormatAttribute attrs[] = {
+        NSOpenGLPFAColorSize, 24,
+        NSOpenGLPFAAlphaSize, 8,
+        0
+    };
     NSOpenGLPixelFormat *format = [NSOpenGLPixelFormat alloc];
     format = [format initWithAttributes: attrs];
     _openGLContext = [[NSOpenGLContext alloc] initWithFormat: format
                                                 shareContext: nil];
     [format release];
+    // Buffers carry (premultiplied) alpha, e.g. the rounded corners
+    // of client-side decorations.
+    GLint opacity = 0;
+    [_openGLContext setValues: &opacity
+                 forParameter: NSOpenGLCPSurfaceOpacity];
+    _glVisibleRect = NSZeroRect;
+    _glFrameInWindow = NSZeroRect;
+}
+
+// A view without a layer gets a GL drawable (a window-server surface)
+// the size of the view's visible part only, with the GL origin at that
+// part's corner; AppKit has to be told when the view moves or its
+// visible part changes.
+- (BOOL) hasLayer {
+#ifdef OWL_PLATFORM_APPLE
+    return [self layer] != nil;
+#else
+    return NO;
+#endif
+}
+
+- (void) updateGLDrawable {
+    NSRect visible = [self visibleRect];
+    NSRect inWindow = [self convertRect: [self bounds] toView: nil];
+    if (NSEqualRects(visible, _glVisibleRect)
+        && NSEqualRects(inWindow, _glFrameInWindow))
+    {
+        return;
+    }
+    _glVisibleRect = visible;
+    _glFrameInWindow = inWindow;
+    [_openGLContext update];
 }
 
 - (void) tearDownGL {
@@ -568,6 +604,9 @@ static void surface_commit_handler(
     // Ensure the GL context is set up correctly.
     // This has no effect if we're not using GL.
     [_openGLContext setView: self];
+    if (_openGLContext != nil) {
+        [self updateGLDrawable];
+    }
     [_openGLContext makeCurrentContext];
 
 #ifdef OWL_PLATFORM_APPLE
@@ -595,11 +634,16 @@ static void surface_commit_handler(
     }
 #endif
 
+    NSRect target = [self bounds];
+    if (_openGLContext != nil && ![self hasLayer]) {
+        target = NSOffsetRect(target, -_glVisibleRect.origin.x,
+                              -_glVisibleRect.origin.y);
+    }
     if ([_currentState viewportSourceIsSet]) {
-        [[_currentState buffer] drawInRect: [self bounds]
+        [[_currentState buffer] drawInRect: target
                                   fromRect: [_currentState viewportSource]];
     } else {
-        [[_currentState buffer] drawInRect: [self bounds]];
+        [[_currentState buffer] drawInRect: target];
     }
 
 #ifdef OWL_PLATFORM_APPLE

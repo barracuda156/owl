@@ -114,6 +114,11 @@ typedef enum {
     uint32_t _currentOutputDisplayID;
 
     OwlDecorationMode _decorationMode;
+
+    // The part of this view the GL drawable covers, and where
+    // the view was in its window, when the drawable was last updated.
+    NSRect _glVisibleRect;
+    NSRect _glFrameInWindow;
 }
 
 - (id) initWithResource: (struct wl_resource *) resource;

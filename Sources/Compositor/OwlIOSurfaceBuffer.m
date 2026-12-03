@@ -133,7 +133,11 @@
     if (_surface == NULL) {
         return;
     }
-    glViewport(0, 0, rect.size.width, rect.size.height);
+    // rect.origin: where the view's corner is in the drawable.
+    glViewport(rect.origin.x, rect.origin.y,
+               rect.size.width, rect.size.height);
+    glClearColor(0, 0, 0, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
     glOrtho(0, rect.size.width, 0, rect.size.height, -1, 1);
